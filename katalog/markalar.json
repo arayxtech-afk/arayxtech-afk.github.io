@@ -1,0 +1,114 @@
+{
+ "audi": [
+  "Audi",
+  2
+ ],
+ "bmw": [
+  "BMW",
+  1
+ ],
+ "chevrolet": [
+  "Chevrolet",
+  1
+ ],
+ "citroen": [
+  "Citroen",
+  1
+ ],
+ "dacia": [
+  "Dacia",
+  1
+ ],
+ "fiat": [
+  "Fiat",
+  1
+ ],
+ "ford": [
+  "Ford",
+  1
+ ],
+ "honda": [
+  "Honda",
+  1
+ ],
+ "hyundai": [
+  "Hyundai",
+  1
+ ],
+ "infiniti": [
+  "Infiniti",
+  1
+ ],
+ "jaguar": [
+  "Jaguar",
+  1
+ ],
+ "kia": [
+  "Kia",
+  1
+ ],
+ "maserati": [
+  "Maserati",
+  1
+ ],
+ "mazda": [
+  "Mazda",
+  1
+ ],
+ "mercedes": [
+  "Mercedes",
+  1
+ ],
+ "mini": [
+  "Mini",
+  1
+ ],
+ "mitsubishi": [
+  "Mitsubishi",
+  1
+ ],
+ "nissan": [
+  "Nissan",
+  1
+ ],
+ "opel": [
+  "Opel",
+  2
+ ],
+ "peugeot": [
+  "Peugeot",
+  1
+ ],
+ "renault": [
+  "Renault",
+  1
+ ],
+ "seat": [
+  "Seat",
+  1
+ ],
+ "skoda": [
+  "Skoda",
+  1
+ ],
+ "tata": [
+  "Tata",
+  1
+ ],
+ "tesla": [
+  "Tesla",
+  1
+ ],
+ "toyota": [
+  "Toyota",
+  2
+ ],
+ "volkswagen": [
+  "Volkswagen",
+  1
+ ],
+ "volvo": [
+  "Volvo",
+  1
+ ]
+}
