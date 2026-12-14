@@ -11,7 +11,7 @@
 <style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
 <script>
 /* Açılınca ve öne gelince yeni sürüm var mı bakar; varsa önbelleği atlayıp bir kez yeniler (İş Takibi ile aynı yöntem) */
-const APP_VER='20261124153414';
+const APP_VER='20261214131441';
 function guncelKontrol(){try{if(!/^https?:$/.test(location.protocol))return;
   fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{
     const m=t.match(/const APP_VER='([^']+)'/);if(!m||m[1]===APP_VER)return;
@@ -940,9 +940,18 @@ function tyKalem(p,l,i){
   else brut=((+l.lineUnitPrice||0)+(+l.lineTyDiscount||0))*adet;
   return {id:"TY-"+p.shipmentPackageId+"-"+(l.lineId||i),kanal:"Trendyol",paket:String(p.shipmentPackageId),siparisNo:String(p.orderNumber||""),tarih:+p.orderDate-TY_SAAT_FARK,tz:1,durum:DURUM_TY[p.status]||DURUM_TY[l.orderLineItemStatusName]||"yolda",ham:String(p.status||""),sku:l.barcode||l.stockCode||"",stok:l.stockCode||"",barkod:l.barcode||"",ad:temizAd(l.productName),adet,brut:Math.round(brut*100)/100,kdvOran:l.vatRate!=null?+l.vatRate:null,komisyonOran:l.commission!=null?+l.commission:null,desi:+p.cargoDeci||null,kaynak:"api"};
 }
+/* İptal edilen paketler ayrıca istenir: durum yazmadan sorunca Trendyol iptalleri her zaman vermiyor,
+   sipariş "Created" olarak kalıp bekleyenlerde görünüyordu (4 Aralık iptalleri, 14.12.2026'da fark edildi). */
+const TY_IPTAL_DURUM=["Cancelled","UnSupplied"];
 async function siparisAl(s,e,siparisPaket){
   let n=0;
-  const pk=await sayfaliCek("/siparisler",{startDate:s,endDate:e,orderByField:"PackageLastModifiedDate",orderByDirection:"DESC"},200);
+  const par={startDate:s,endDate:e,orderByField:"PackageLastModifiedDate",orderByDirection:"DESC"};
+  const pk=await sayfaliCek("/siparisler",par,200);
+  const gorulen=new Set(pk.map(p=>String(p.shipmentPackageId)));
+  for(const d of TY_IPTAL_DURUM){
+    try{(await sayfaliCek("/siparisler",{...par,status:d},200)).forEach(p=>{if(!gorulen.has(String(p.shipmentPackageId))){gorulen.add(String(p.shipmentPackageId));pk.push(p)}})}
+    catch(x){if(x.yetki)throw x}
+  }
   pk.forEach(p=>{
     (siparisPaket[p.orderNumber]=siparisPaket[p.orderNumber]||new Set()).add(p.shipmentPackageId);
     (p.lines||[]).forEach((l,i)=>{
@@ -950,6 +959,14 @@ async function siparisAl(s,e,siparisPaket){
       D.kalemler[k.id]=es?{...es,...k,komisyonTL:es.komisyonTL}:k;n++;
       const sku=k.sku;if(sku){const o=D.urunler[sku]||{sku,stok:k.stok,ad:k.ad,barkod:k.barkod};if(k.komisyonOran!=null)o.komisyon=k.komisyonOran;if(k.kdvOran!=null)o.kdv=k.kdvOran;D.urunler[sku]=o}
     });
+  });
+  /* İptal Trendyol'da yeni paket numarasıyla gelirse eski "bekliyor" satırı kendiliğinden kapanmaz:
+     aynı siparişte aynı barkodlu, bu çekimde etkin paket olarak gelmeyen bekleyen satır iptal sayılır. */
+  const etkin=new Set(),iptal={};
+  pk.forEach(p=>{const ip=/Cancel|UnSupplied/.test(p.status||"");if(!ip)etkin.add(String(p.shipmentPackageId));(p.lines||[]).forEach(l=>{if(ip||/Cancel|UnSupplied/.test(l.orderLineItemStatusName||""))(iptal[p.orderNumber]=iptal[p.orderNumber]||new Set()).add(l.barcode||l.stockCode||"")})});
+  Object.values(D.kalemler).forEach(k=>{
+    if(k.kanal!=="Trendyol"||!iptal[k.siparisNo]||etkin.has(k.paket)||!bekliyorMu(k))return;
+    if(iptal[k.siparisNo].has(k.barkod||k.sku||"")){k.durum="iptal";k.ham="Cancelled";n++}
   });
   return n;
 }
@@ -1042,11 +1059,14 @@ function n11Gun(ms){const t=new Date(ms+3*36e5);return String(t.getUTCDate()).pa
 function n11Zaman(s){const m=String(s||"").match(/(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);return m?Date.UTC(+m[3],+m[2]-1,+m[1],(+m[4]||0)-3,+m[5]||0):Date.now()}
 function n11Kalem(o,l,i){
   const adet=+l.quantity||1;const brut=Math.max(0,(+l.price||0)*adet-(+l.sellerDiscount||0));
-  return {id:"N11-"+o.orderNumber+"-"+(l.id||i),kanal:"N11",paket:String(o.orderNumber||""),siparisNo:String(o.orderNumber||""),tarih:n11Zaman(o.createDate),durum:DURUM_N11[String(l.status)]||"yolda",ham:String(l.status||""),sku:l.productSellerCode||"",stok:l.productSellerCode||"",barkod:"",ad:temizAd(l.productName),adet,brut:Math.round(brut*100)/100,kdvOran:null,komisyonOran:null,kaynak:"api"};
+  /* Sipariş durumu 3 = iptal edilmiş: kalem durumu değişmese de bütün sipariş iptal sayılır */
+  const sipIptal=String(o.status||"")==="3";
+  return {id:"N11-"+o.orderNumber+"-"+(l.id||i),kanal:"N11",paket:String(o.orderNumber||""),siparisNo:String(o.orderNumber||""),tarih:n11Zaman(o.createDate),durum:sipIptal?"iptal":DURUM_N11[String(l.status)]||"yolda",ham:String(l.status||""),sku:l.productSellerCode||"",stok:l.productSellerCode||"",barkod:"",ad:temizAd(l.productName),adet,brut:Math.round(brut*100)/100,kdvOran:null,komisyonOran:null,kaynak:"api"};
 }
 async function n11Cek(gun){
   if(N11.yok)return 0;
   const su=Date.now();let n=0;let sayfa=0,top=1;
+  const gelen=new Set();
   while(sayfa<top&&sayfa<20){
     let c;
     try{c=await kopru("/n11-siparisler",{baslangic:n11Gun(su-gun*864e5),bitis:n11Gun(su),sayfa})}
@@ -1055,9 +1075,23 @@ async function n11Cek(gun){
       if(/belli süre|aralık/i.test(x.message)){const h=new Error("n11 sık sorguya izin vermiyor, birkaç dakika sonra kendiliğinden tekrar denenecek.");h.sinir=true;throw h}
       throw new Error(x.yetki?"n11 anahtarı ya da şifresi yanlış.":x.message);
     }
-    (c.content||[]).forEach(o=>(o.lines||[]).forEach((l,i)=>{const k=n11Kalem(o,l,i);const es=D.kalemler[k.id];D.kalemler[k.id]=es?{...es,...k}:k;n++}));
+    (c.content||[]).forEach(o=>{gelen.add(String(o.orderNumber||""));(o.lines||[]).forEach((l,i)=>{const k=n11Kalem(o,l,i);const es=D.kalemler[k.id];D.kalemler[k.id]=es?{...es,...k}:k;n++})});
     top=c.totalPages||1;sayfa++;
   }
+  /* İptal edilen sipariş n11 listesinden düşüyor (12.12.2026 iptali uygulamada "bekliyor" kaldı).
+     Bütün sayfalar alındıysa, tarihi bu aralığın içinde kalıp artık listede olmayan bekleyen sipariş iptal sayılır.
+     n11 sonra yine verirse gerçek durumu üzerine yazılır. */
+  if(sayfa>=top&&gelen.size)n+=listedeYokIptal("N11",gelen,su-(gun-1)*864e5);
+  return n;
+}
+/* Pazaryerinin güncel listesinde artık olmayan, hâlâ "bekliyor" görünen siparişi iptal sayar (n11 ve Hepsiburada).
+   Yalnız tarihi sorulan aralığın içinde kalan siparişlere bakılır; sınırdaki eski siparişe dokunulmaz. */
+function listedeYokIptal(kanal,gelen,enEski){
+  let n=0;
+  Object.values(D.kalemler).forEach(k=>{
+    if(k.kanal!==kanal||k.kaynak!=="api"||!k.tarih||k.tarih<enEski||gelen.has(String(k.siparisNo))||!bekliyorMu(k))return;
+    k.durum="iptal";k.ham="Listede yok";n++;
+  });
   return n;
 }
 async function n11Guvenli(gun){
@@ -1109,6 +1143,9 @@ async function hbCek(gun){
       kl.forEach((x,i)=>{const ham=hbSira(x.ham)>hbSira(d.ham)?x.ham:d.ham;hbYaz(hbKalemYap({...x,siparisNo:no,kalem:x.kalem||String(i),paket:d.ham==="Cancelled"?(x.paket||no):(d.paket||x.paket),tarih:x.tarih||d.tarih,ham}));n++});
     }catch(e){HB.detayYok.add(no)}
   }
+  /* Paketlenecek/paketli listede de durum listelerinde de artık olmayan bekleyen sipariş iptal sayılır */
+  const gelen=new Set([...(c.satirlar||[]),...(c.durumlar||[])].map(x=>String(x.siparisNo||"")).filter(Boolean));
+  if(gelen.size)n+=listedeYokIptal("Hepsiburada",gelen,Date.now()-(gun-1)*864e5);
   return n;
 }
 async function hbGuvenli(gun){
@@ -1124,7 +1161,7 @@ async function hbGuvenli(gun){
 const OTO={son:0,calisiyor:null,durdu:false,hata:"",kismi:"",basari:0,tamDeneme:0};
 const OTO_ARALIK=5*6e4,OTO_DONUS=2*6e4,OTO_TAM=24*36e5,OTO_TAM_TEKRAR=36e5;
 /* Kayıt biçimi değişince eski siparişler ilk açılışta baştan çekilir */
-const VERI_SURUM=4; /* 4: ürün fotoğrafları için bir kez tam çekim */
+const VERI_SURUM=5; /* 4: ürün fotoğrafları için bir kez tam çekim. 5: eski iptaller düzelsin diye bir kez 30 günlük çekim */
 function otoHazir(){const K=Depo.kopruAl();return !artifactte&&!!K.adres&&!!K.kod&&!OTO.durdu&&document.visibilityState==="visible"&&D.yuklendi}
 function imza(){return Object.values(D.kalemler).map(k=>k.id+"|"+k.durum+"|"+k.ham+"|"+k.komisyonTL).sort().join(";")}
 function otoYenile(esik){
