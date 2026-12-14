@@ -11,7 +11,7 @@
 <style>:root{padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
 <script>
 /* Açılınca ve öne gelince yeni sürüm var mı bakar; varsa önbelleği atlayıp bir kez yeniler (İş Takibi ile aynı yöntem) */
-const APP_VER='20261214131441';
+const APP_VER='20261214145624';
 function guncelKontrol(){try{if(!/^https?:$/.test(location.protocol))return;
   fetch(location.pathname+'?v='+Date.now(),{cache:'no-store'}).then(r=>r.ok?r.text():'').then(t=>{
     const m=t.match(/const APP_VER='([^']+)'/);if(!m||m[1]===APP_VER)return;
@@ -334,8 +334,11 @@ const VARSAYILAN = {
   filamentKg:600, fire:12, makineSaat:15, iscilikSaat:300, ambalaj:20,
   kdv:20, kdvMahsup:true, stopajOran:1, stopajGider:true, iadeParcaKayip:true,
   hedefMarj:20, kritikMarj:10,
-  sabitKesinti:true, ayarSurum:2, kargo:[{ust:300,tl:87.5},{ust:0,tl:98.34}], iadeKargo:87.5,
-  kanallar:{Trendyol:{komisyon:4,sabit:0,hizmet:13.19},Hepsiburada:{komisyon:15,sabit:10,hizmet:0},N11:{komisyon:15,sabit:0,hizmet:0}},
+  /* 14.12.2026 kesinti çalışması (üç panelin hakediş satırları, PAZARYERI_ARSIV\KESINTI_CALISMASI_2026-12-14):
+     Trendyol komisyonu siparişin kendi oranı (22.11'den beri %16,5-21), kargo TEX baremi 2+ gün termin (KDV dahil),
+     n11 komisyon %0 + pazarlama %1,2 + pazaryeri %0,8, Hepsiburada %21,6 + tahsilat %0,8. "ek" = satışın yüzdesi olarak hizmet bedeli. */
+  sabitKesinti:false, ayarSurum:3, kargo:[{ust:199.99,tl:88},{ust:349.99,tl:94.49},{ust:0,tl:98.34}], iadeKargo:94.49,
+  kanallar:{Trendyol:{komisyon:16.5,sabit:0,hizmet:13.19,ek:0,kargo:0,iadeKargo:94.49},Hepsiburada:{komisyon:21.6,sabit:0,hizmet:0,ek:0.8,kargo:91.19,iadeKargo:120},N11:{komisyon:0,sabit:0,hizmet:0,ek:2,kargo:145.46,iadeKargo:145.46}},
   onay:{uretim:false,kargo:false,komisyon:false}
 };
 function uretimKirilim(u,A){
@@ -350,7 +353,8 @@ function birimMaliyet(u,A){
   if(u&&u.elMaliyet>0)return {fil:0,mak:0,isc:0,amb:0,toplam:+u.elMaliyet,kdvli:+u.elMaliyet};
   return u?uretimKirilim(u,A):{fil:0,mak:0,isc:0,amb:0,toplam:0,kdvli:0};
 }
-function kargoTarife(tutar,A){
+function kargoTarife(tutar,A,kanal){
+  const K=kanal&&A.kanallar[kanal];if(K&&+K.kargo>0)return +K.kargo;
   for(const b of A.kargo){if(+b.ust>0&&tutar<=+b.ust)return +b.tl}
   const son=A.kargo[A.kargo.length-1];return son?+son.tl:0;
 }
@@ -364,7 +368,8 @@ function netHesap({brut,kdv,komisyon,kargo,hizmet,uretim,uretimKdvli},A){
   const net=brut-komisyon-kargo-hizmet-uretim-netKdv-stopaj;
   const kdvHaric=brut/(1+k);
   const stopajTL=(brut/(1+k))*(+A.stopajOran||0)/100;
-  const kdvTL=satisKdv;
+  /* Kalan için ödenecek KDV: satışın KDV'si eksi komisyon, kargo ve hizmet faturalarındaki KDV (14.12.2026 onayı) */
+  const kdvTL=satisKdv-(A.kdvMahsup?(komisyon+kargo+hizmet)*0.2/1.2:0);
   const kalan=brut-kdvTL-komisyon-kargo-hizmet-stopajTL;
   return {brut,komisyon,kargo,hizmet,uretim,netKdv,stopaj,net,marj:kdvHaric>0?net/kdvHaric*100:0,kdvHaric,stopajTL,kdvTL,kalan};
 }
@@ -372,7 +377,7 @@ function fiyatTest(fiyat,u,kanal,A,komOran){
   const K=A.kanallar[kanal]||{komisyon:0,sabit:0,hizmet:0};
   const m=birimMaliyet(u,A);
   const oran=komOran!=null&&komOran!==""?+komOran:(!A.sabitKesinti&&u&&u.komisyon!=null&&u.komisyon!==""&&kanal==="Trendyol"?+u.komisyon:+K.komisyon);
-  return netHesap({brut:fiyat,kdv:u&&+u.kdv?+u.kdv:+A.kdv,komisyon:fiyat*oran/100+(+K.sabit||0),kargo:kargoTarife(fiyat,A),hizmet:+K.hizmet||0,uretim:m.toplam,uretimKdvli:m.kdvli},A);
+  return netHesap({brut:fiyat,kdv:u&&+u.kdv?+u.kdv:+A.kdv,komisyon:fiyat*oran/100+(+K.sabit||0),kargo:kargoTarife(fiyat,A,kanal),hizmet:(+K.hizmet||0)+fiyat*(+K.ek||0)/100,uretim:m.toplam,uretimKdvli:m.kdvli},A);
 }
 function fiyatBul(hedefMarj,u,kanal,A,komOran){
   let alt=1,ust=200000;
@@ -384,6 +389,18 @@ function fiyatBul(hedefMarj,u,kanal,A,komOran){
   return p;
 }
 function paketKey(k){return k.kanal+"|"+k.paket}
+/* Komisyon oranı: siparişin kendi oranı. Ürünün kayıtlı oranı yalnız Trendyol'dan gelir, başka kanala uygulanmaz.
+   Hepsiburada panelde KDV dahil (%18 → %21,6) gösterir; köprü KDV hariç oran verirse KDV eklenir. */
+function siparisOrani(k,u,K){
+  let r=k.komisyonOran!=null&&k.komisyonOran!==""?+k.komisyonOran:null;
+  if(r!=null&&k.kanal==="Hepsiburada"){
+    const kdvli=[21.6,14.4];
+    if(!kdvli.some(t=>Math.abs(r-t)<0.3)&&kdvli.some(t=>Math.abs(r*1.2-t)<0.3))r=r*1.2;
+  }
+  if(r!=null)return r;
+  if(k.kanal==="Trendyol"&&u&&u.komisyon!=null&&u.komisyon!=="")return +u.komisyon;
+  return +K.komisyon;
+}
 /* Paket düzeyindeki kargo ve hizmet bedeli satırlara ciro payına göre bölünür. */
 function satirlariHesapla(kalemler,urunler,A,kargolar){
   const paketler=new Map();
@@ -396,9 +413,9 @@ function satirlariHesapla(kalemler,urunler,A,kargolar){
     const sabit=A.sabitKesinti&&p.kanal==="Trendyol";
     const fat=!sabit&&kargolar&&kargolar[p.siparisNo];
     const kargoGercek=fat&&fat.gidis>0;
-    const gidis=kargoGercek?fat.gidis/(fat.paket||1):(!sabit&&p.kargoTL!=null?+p.kargoTL:kargoTarife(toplamBrut||satirlar.reduce((t,k)=>t+(+k.brut||0),0),A));
+    const gidis=kargoGercek?fat.gidis/(fat.paket||1):(!sabit&&p.kargoTL!=null?+p.kargoTL:kargoTarife(toplamBrut||satirlar.reduce((t,k)=>t+(+k.brut||0),0),A,p.kanal));
     const iadeVar=satirlar.some(k=>k.durum==="iade");
-    const donus=iadeVar?(sabit?gidis:(fat&&fat.iade>0?fat.iade/(fat.paket||1):+A.iadeKargo||0)):0;
+    const donus=iadeVar?(sabit?gidis:(fat&&fat.iade>0?fat.iade/(fat.paket||1):(+K.iadeKargo>0?+K.iadeKargo:+A.iadeKargo||0))):0;
     const kargoPaket=gidis+donus;
     const hizmetPaket=+K.hizmet||0;
     const pay0=satirlar.length;
@@ -408,14 +425,14 @@ function satirlariHesapla(kalemler,urunler,A,kargolar){
       const iade=k.durum==="iade";
       const brut=iade?0:(+k.brut||0);
       const pay=toplamBrut>0?brut/toplamBrut:(1/pay0);
-      const oran=sabit?+K.komisyon:(k.komisyonOran!=null?+k.komisyonOran:(u&&u.komisyon!=null&&u.komisyon!==""?+u.komisyon:+K.komisyon));
+      const oran=sabit?+K.komisyon:siparisOrani(k,u,K);
       const komGercek=!sabit&&k.komisyonTL!=null;
       const kom=iade?0:(komGercek?+k.komisyonTL:brut*oran/100+(+K.sabit||0)*pay);
       const m=birimMaliyet(u,A);
       const adet=+k.adet||1;
       const kayip=iade&&!A.iadeParcaKayip;
       const uretim=kayip?0:m.toplam*adet;
-      const n=netHesap({brut,kdv:k.kdvOran!=null?+k.kdvOran:(u&&+u.kdv?+u.kdv:+A.kdv),komisyon:kom,kargo:kargoPaket*pay,hizmet:hizmetPaket*pay,uretim,uretimKdvli:kayip?0:m.kdvli*adet},A);
+      const n=netHesap({brut,kdv:k.kdvOran!=null?+k.kdvOran:(u&&+u.kdv?+u.kdv:+A.kdv),komisyon:kom,kargo:kargoPaket*pay,hizmet:hizmetPaket*pay+brut*(+K.ek||0)/100,uretim,uretimKdvli:kayip?0:m.kdvli*adet},A);
       sonuc.push({...n,k,u,oran,adet,komGercek,kargoGercek:!!kargoGercek||(!sabit&&p.kargoTL!=null),maliyetEksik:!maliyetVar(u),iade});
     }
   }
@@ -474,7 +491,7 @@ function ayAnahtar(ms){const t=new Date(ms);return t.getFullYear()+"-"+String(t.
 function birlestirAyar(a){
   const v=JSON.parse(JSON.stringify(VARSAYILAN));
   const sonuc={...v,...a,kanallar:{...v.kanallar,...(a.kanallar||{})},onay:{...v.onay,...(a.onay||{})},kargo:a.kargo&&a.kargo.length?a.kargo:v.kargo};
-  if(a.ayarSurum!==v.ayarSurum){sonuc.ayarSurum=v.ayarSurum;sonuc.sabitKesinti=v.sabitKesinti;sonuc.kargo=v.kargo;sonuc.iadeKargo=v.iadeKargo;sonuc.kanallar.Trendyol=v.kanallar.Trendyol}
+  if(a.ayarSurum!==v.ayarSurum){sonuc.ayarSurum=v.ayarSurum;sonuc.sabitKesinti=v.sabitKesinti;sonuc.kargo=v.kargo;sonuc.iadeKargo=v.iadeKargo;sonuc.kanallar=v.kanallar}
   return sonuc;
 }
 async function yukle(){
@@ -726,7 +743,7 @@ function ozetCiz(e){
   const t=topla(s),to=topla(on);
   const fark=to.brut>0?(t.brut-to.brut)/to.brut*100:null;
   const maks=Math.max(t.brut,Math.abs(t.kalan),1);
-  const kopru=[["Satış",t.brut,"ciro"],["KDV",-t.kdvTL,""],["Komisyon",-t.komisyon,""],["Kargo",-t.kargo,""],["Hizmet bedeli",-t.hizmet,""],["Stopaj",-t.stopajTL,""]];
+  const kopru=[["Satış",t.brut,"ciro"],["Ödenecek KDV",-t.kdvTL,""],["Komisyon",-t.komisyon,""],["Kargo",-t.kargo,""],["Hizmet bedeli",-t.hizmet,""],["Stopaj",-t.stopajTL,""]];
   const urunMap={};
   s.forEach(r=>{const a=r.k.barkod||r.k.sku;const m=urunMap[a]=urunMap[a]||{ad:urunAd(r),adet:0,kalan:0};m.adet+=r.adet;m.kalan+=r.kalan});
   const urunListe=Object.values(urunMap).sort((a,b)=>b.kalan-a.kalan);
@@ -908,7 +925,7 @@ function satirLevha(r){
   $("#katman").innerHTML=`<div class="perde" id="perde"><div class="levha" role="dialog" aria-modal="true" aria-label="Sipariş dökümü">
    <div class="sayfa-bas">${kanalKutu(r.k.kanal)}<div class="govde"><h2>${esc(urunAd(r))}</h2><span class="not">${tarihYaz(r.k.tarih)} · #${esc(r.k.siparisNo||"")} · ${r.adet} adet</span></div></div>
    <div>${durumRozet(r)}</div>
-   <div class="dokum">${s("Satış",tl(r.brut))}${s("KDV",dus(r.kdvTL))}${s("Komisyon ("+yuzde(r.oran)+")",dus(r.komisyon))}${s("Kargo",dus(r.kargo))}${s("Hizmet bedeli",dus(r.hizmet))}${s("Stopaj",dus(r.stopajTL))}${s("Kalan",`<span class="${r.kalan<0?"eksi":""}">${tl(r.kalan)}</span>`,"","top")}</div>
+   <div class="dokum">${s("Satış",tl(r.brut))}${s("Ödenecek KDV",dus(r.kdvTL))}${s("Komisyon ("+yuzde(r.oran)+")",dus(r.komisyon))}${s("Kargo",dus(r.kargo))}${s("Hizmet bedeli",dus(r.hizmet))}${s("Stopaj",dus(r.stopajTL))}${s("Kalan",`<span class="${r.kalan<0?"eksi":""}">${tl(r.kalan)}</span>`,"","top")}</div>
    <button class="btn" id="sKapat">Kapat</button></div></div>`;
   const k=()=>{$("#katman").innerHTML=""};$("#sKapat").onclick=k;$("#perde").addEventListener("click",ev=>{if(ev.target.id==="perde")k()});
 }
@@ -1476,7 +1493,7 @@ function veriCiz(e){
   const A=D.ayar;const K=Depo.kopruAl();
   const n=Object.keys(D.kalemler).length;
   const kargoS=A.kargo.map((b,i)=>`<div class="alan"><label for="kg${i}">${+b.ust>0?(i?A.kargo[i-1].ust+"-":"0-")+b.ust+" TL sipariş":A.kargo[i-1].ust+" TL ve üstü"}</label><input id="kg${i}" data-kg="${i}" type="number" inputmode="decimal" step="any" value="${esc(b.tl)}"></div>`).join("");
-  const kanal=Object.entries(A.kanallar).map(([k,v])=>`<tr><td>${esc(k)}</td>${["komisyon","sabit","hizmet"].map(a=>`<td><input aria-label="${esc(k)} ${a}" data-kn="${esc(k)}" data-ka="${a}" type="number" inputmode="decimal" step="any" value="${esc(v[a])}" style="width:74px;border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:6px;font-size:16px"></td>`).join("")}</tr>`).join("");
+  const kanal=Object.entries(A.kanallar).map(([k,v])=>`<tr><td>${esc(k)}</td>${["komisyon","ek","hizmet","kargo"].map(a=>`<td><input aria-label="${esc(k)} ${a}" data-kn="${esc(k)}" data-ka="${a}" type="number" inputmode="decimal" step="any" value="${esc(v[a])}" style="width:74px;border:1px solid var(--line);background:var(--surface);border-radius:6px;padding:6px;font-size:16px"></td>`).join("")}</tr>`).join("");
   const sayi=(id,et,v)=>`<div class="alan"><label for="${id}">${et}</label><input id="${id}" data-ayar="${id}" type="number" inputmode="decimal" step="any" value="${esc(v)}"></div>`;
   const bagli=K.adres&&K.kod;
   const durumS=(ad,kisa,ok,yok,hata)=>`<div class="s"><span>${kanalKutu(kisa)}${ad}</span>${hata?'<span class="rozet bad">Hata</span>':ok?'<span class="rozet ok">✓ Bağlı</span>':yok?'<span class="rozet gri">Bağlı değil</span>':'<span class="rozet gri">Bekleniyor</span>'}</div>`;
@@ -1518,10 +1535,11 @@ function veriCiz(e){
     <div id="exEsle"></div>
   </details>
   <details class="kart" id="ayarlar"><summary><h2>Kesinti ayarları</h2></summary>
-    <h3>Kargo (KDV dahil)</h3>
+    <h3>Trendyol kargo baremi (KDV dahil)</h3>
+    <p class="not">Kargo faturası gelince siparişin gerçek kargo tutarı kullanılır. Komisyon da siparişin kendi oranından gelir; aşağıdaki oran yalnız oranı bilinmeyen siparişte kullanılır. Ek kesinti: n11 pazarlama + pazaryeri, Hepsiburada tahsilat bedeli. Kargo TL boşsa ya da 0 ise barem kullanılır.</p>
     <div class="alanlar">${kargoS}</div>
     <h3>Kanal kesintileri</h3>
-    <div class="tablo-kap"><table><thead><tr><th>Kanal</th><th>Komisyon %</th><th>Sabit TL</th><th>Hizmet TL/paket</th></tr></thead><tbody>${kanal}</tbody></table></div>
+    <div class="tablo-kap"><table><thead><tr><th>Kanal</th><th>Komisyon %</th><th>Ek kesinti %</th><th>Hizmet TL/paket</th><th>Kargo TL</th></tr></thead><tbody>${kanal}</tbody></table></div>
     <div class="alanlar">${sayi("stopajOran","Stopaj %",A.stopajOran)}</div>
   </details>
   <details class="kart"><summary><h2>Yedek</h2></summary><p class="not">${n} sipariş satırı, ${Object.keys(D.urunler).length} ürün kayıtlı.</p>
